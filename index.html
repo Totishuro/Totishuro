@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard CEFET MG</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net">
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Arial,sans-serif;margin:16px;background:#0b0c10;color:#e9edf1}
+    .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px}
+    .card{background:#12141a;border:1px solid #1f2330;border-radius:16px;padding:16px;box-shadow:0 1px 0 #000}
+    .kpis{grid-column:span 12;display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+    .kpi{background:#10131a;border:1px solid #1b2030;border-radius:16px;padding:16px}
+    .kpi h3{margin:0 0 8px 0;font-size:14px;color:#aab4c4;font-weight:600}
+    .kpi .v{font-size:28px;font-weight:700}
+    .filters{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+    select,button{background:#0f1522;border:1px solid #283047;color:#e9edf1;padding:8px 10px;border-radius:10px}
+    select:focus,button:focus{outline:2px solid #3b82f6}
+    canvas{background:#0d1117;border-radius:12px;padding:8px}
+    h2{font-size:18px;margin:0 0 8px 0}
+    .footer{color:#98a2b3;font-size:12px;margin-top:16px}
+  </style>
+</head>
+<body>
+  <div class="grid">
+    <div class="card" style="grid-column: span 12;">
+      <div class="filters">
+        <label>Curso
+          <select id="fCurso"><option value="">Todos</option></select>
+        </label>
+        <label>Ano de ingresso
+          <select id="fAno"><option value="">Todos</option></select>
+        </label>
+        <label>Modelo de ensino
+          <select id="fModelo"><option value="">Todos</option></select>
+        </label>
+        <button id="btnReset">Limpar filtros</button>
+        <button id="btnExport">Exportar CSV (recorte)</button>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><h3>Total de respondentes</h3><div class="v" id="kTotal">–</div></div>
+        <div class="kpi"><h3>Infraestrutura (0 a 100)</h3><div class="v" id="kInfra">–</div></div>
+        <div class="kpi"><h3>Perfil Empreendedor (0 a 100)</h3><div class="v" id="kEmpre">–</div></div>
+        <div class="kpi"><h3>Engajamento em Projetos</h3><div class="v" id="kEngaj">–</div></div>
+      </div>
+    </div>
+
+    <div class="card" style="grid-column: span 6;">
+      <h2>Distribuição por curso</h2>
+      <canvas id="cursosChart" height="220"></canvas>
+    </div>
+
+    <div class="card" style="grid-column: span 6;">
+      <h2>Motivos de permanência (Top 10)</h2>
+      <canvas id="permChart" height="220"></canvas>
+    </div>
+
+    <div class="card" style="grid-column: span 6;">
+      <h2>Motivos potenciais de evasão (Top 10)</h2>
+      <canvas id="evasChart" height="220"></canvas>
+    </div>
+
+    <div class="card" style="grid-column: span 6;">
+      <h2>Perfil Empreendedor</h2>
+      <canvas id="radarEmpre" height="220"></canvas>
+    </div>
+
+    <div class="card footer" style="grid-column: span 12;">
+      Feito em HTML + JS com Chart.js e PapaParse. Coloque este arquivo (index.html) na mesma pasta de <code>cefet_clean.csv</code> e abra no navegador.
+    </div>
+  </div>
+
+<script>
+// Config with column names expected in cefet_clean.csv
+const cfg = {
+  curso: "curso",
+  ano: "ano_ingresso",
+  modelo: "modelo_ensino",
+  infraIndex: "infra_index_100",
+  empreIndex: "empre_index_100",
+  engaja: "engajamento_projetos",
+  empreParts: ["empre_pensamento","empre_realizacao","empre_curiosidade","empre_planejamento","empre_apoio"],
+  permColsPrefix: "perm_",
+  evasColsPrefix: "evas_"
+};
+
+let RAW = [];
+let CHARTS = {};
+
+// Load CSV
+function loadCSV(){
+  return new Promise((resolve,reject)=>{
+    Papa.parse("cefet_clean.csv",{
+      download:true, header:true, dynamicTyping:true, skipEmptyLines:true,
+      complete: (res)=> resolve(res.data),
+      error: reject
+    });
+  });
+}
+
+// Utils
+function uniq(arr){ return Array.from(new Set(arr.filter(x=>x!==null && x!=='' && x!==undefined))).sort(); }
+function fmtPct(x){ return (x*100).toFixed(1)+"%"; }
+function mean(arr){
+  const vals = arr.filter(v => typeof v === 'number' && !isNaN(v));
+  if(!vals.length) return null;
+  return vals.reduce((a,b)=>a+b,0)/vals.length;
+}
+function sum(arr){ return arr.reduce((a,b)=>a+(+b||0),0); }
+
+function applyFilters(rows){
+  const fCurso = document.getElementById("fCurso").value;
+  const fAno = document.getElementById("fAno").value;
+  const fModelo = document.getElementById("fModelo").value;
+  return rows.filter(r => {
+    if(fCurso && r[cfg.curso] !== fCurso) return false;
+    if(fAno && String(r[cfg.ano]) !== fAno) return false;
+    if(fModelo && r[cfg.modelo] !== fModelo) return false;
+    return true;
+  });
+}
+
+function updateFilters(rows){
+  const cursos = uniq(rows.map(r=>r[cfg.curso]));
+  const anos = uniq(rows.map(r=> String(r[cfg.ano]||"")));
+  const modelos = uniq(rows.map(r=>r[cfg.modelo]));
+  function fill(sel, arr){
+    const el = document.getElementById(sel);
+    const cur = el.value;
+    el.innerHTML = '<option value="">Todos</option>' + arr.map(v => `<option>${v}</option>`).join("");
+    if(arr.includes(cur)) el.value = cur;
+  }
+  fill("fCurso", cursos);
+  fill("fAno", anos);
+  fill("fModelo", modelos);
+}
+
+function recompute(){
+  const rows = applyFilters(RAW);
+  // KPIs
+  document.getElementById("kTotal").textContent = rows.length;
+  const infra = mean(rows.map(r=> +r[cfg.infraIndex]));
+  document.getElementById("kInfra").textContent = infra!=null ? infra.toFixed(1) : "–";
+  const empre = mean(rows.map(r=> +r[cfg.empreIndex]));
+  document.getElementById("kEmpre").textContent = empre!=null ? empre.toFixed(1) : "–";
+  const engaj = mean(rows.map(r=> +r[cfg.engaja])) || 0;
+  document.getElementById("kEngaj").textContent = fmtPct(engaj);
+
+  // Cursos bar
+  const byCurso = {};
+  rows.forEach(r => {
+    const c = r[cfg.curso] || "Indefinido";
+    byCurso[c] = (byCurso[c]||0)+1;
+  });
+  const cursos = Object.keys(byCurso).sort((a,b)=>byCurso[b]-byCurso[a]).slice(0,15);
+  const vals = cursos.map(c=>byCurso[c]);
+  drawBar("cursosChart", "Respondentes", cursos, vals, "cursos");
+
+  // Permanência top
+  const perm = {};
+  const permCols = Object.keys(rows[0]||{}).filter(k=>k.startsWith(cfg.permColsPrefix));
+  rows.forEach(r => { permCols.forEach(k => { if(+r[k]) perm[k]=(perm[k]||0)+1; }); });
+  const permSorted = Object.entries(perm).sort((a,b)=>b[1]-a[1]).slice(0,10);
+  drawBar("permChart","Selecionados", permSorted.map(([k])=>k.replace("perm_","").replaceAll("_"," ")), permSorted.map(([_,v])=>v/rows.length*100), "perm", true);
+
+  // Evasão top
+  const evas = {};
+  const evasCols = Object.keys(rows[0]||{}).filter(k=>k.startsWith(cfg.evasColsPrefix));
+  rows.forEach(r => { evasCols.forEach(k => { if(+r[k]) evas[k]=(evas[k]||0)+1; }); });
+  const evasSorted = Object.entries(evas).sort((a,b)=>b[1]-a[1]).slice(0,10);
+  drawBar("evasChart","Selecionados", evasSorted.map(([k])=>k.replace("evas_","").replaceAll("_"," ")), evasSorted.map(([_,v])=>v/rows.length*100), "evas", true);
+
+  // Radar empreendedor
+  const parts = cfg.empreParts;
+  const dataParts = parts.map(p => mean(rows.map(r=> +r[p] || null)) ).map(v => v==null?0:v);
+  drawRadar("radarEmpre", ["Pensamento","Realização","Curiosidade","Planejamento","Apoio"], dataParts, "radar");
+}
+
+function drawBar(canvasId, label, labels, data, key, isPercent=false){
+  const ctx = document.getElementById(canvasId).getContext("2d");
+  if(CHARTS[canvasId]) CHARTS[canvasId].destroy();
+  CHARTS[canvasId] = new Chart(ctx, {
+    type: "bar",
+    data: { labels, datasets: [{ label, data }]},
+    options: {
+      responsive:true, maintainAspectRatio:false,
+      scales:{
+        x: { ticks: { color:"#cbd5e1", callback:(v,i)=> labels[i].length>30?labels[i].slice(0,30)+"…":labels[i] } },
+        y: { ticks: { color:"#cbd5e1", callback: v => isPercent? v+"%": v } }
+      },
+      plugins: { legend: { labels: { color:"#cbd5e1" } }, tooltip: { callbacks: {
+        label: ctx => isPercent? ctx.parsed.y.toFixed(1)+"%": ctx.parsed.y
+      } } }
+    }
+  });
+}
+
+function drawRadar(canvasId, labels, data, key){
+  const ctx = document.getElementById(canvasId).getContext("2d");
+  if(CHARTS[canvasId]) CHARTS[canvasId].destroy();
+  CHARTS[canvasId] = new Chart(ctx, {
+    type: "radar",
+    data: { labels, datasets: [{ label:"Média (0-5)", data }] },
+    options: {
+      responsive:true, maintainAspectRatio:false,
+      scales: { r: { ticks: { color:"#cbd5e1" }, pointLabels: { color:"#cbd5e1" }, suggestedMin:0, suggestedMax:5 } },
+      plugins: { legend: { labels: { color:"#cbd5e1" } } }
+    }
+  });
+}
+
+// Export filtered CSV
+function exportCSV(rows){
+  const csv = Papa.unparse(rows);
+  const blob = new Blob([csv], {type:"text/csv;charset=utf-8;"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "cefet_recorte.csv";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+document.getElementById("btnReset").addEventListener("click", ()=>{
+  document.getElementById("fCurso").value="";
+  document.getElementById("fAno").value="";
+  document.getElementById("fModelo").value="";
+  recompute();
+});
+document.getElementById("btnExport").addEventListener("click", ()=>{
+  const rows = applyFilters(RAW);
+  exportCSV(rows);
+});
+["fCurso","fAno","fModelo"].forEach(id=>{
+  document.getElementById(id).addEventListener("change", recompute);
+});
+
+// Boot
+loadCSV().then(rows => {
+  RAW = rows;
+  updateFilters(RAW);
+  recompute();
+}).catch(err => {
+  console.error(err);
+  alert("Erro ao carregar cefet_clean.csv. Coloque este index.html na mesma pasta do CSV.");
+});
+</script>
+</body>
+</html>
