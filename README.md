@@ -18,6 +18,6 @@ Meu foco é transformar processos de negócio em soluções práticas: automaç�
 - [Vaga no Rumo](https://vaganorumo.vercel.app)
 - [Vendeu Recebeu](https://vendeurecebeu.vercel.app)
 - [Do Sim ao Infinito](https://dosimaoinfinito.vercel.app)
-- [Calculadora CLT x PJ](https://github.com/Totishuro/calculadora-clt-pj): compara salário CLT e PJ com encargos e benefícios
+- [Calculadora CLT x PJ](https://calculadora-clt-pj-eight.vercel.app): compara salário CLT e PJ com encargos e benefícios
 - [Talento Connection](https://talento-rhumanos.vercel.app)
 - [Portfólio](https://leoasjrportifolio.vercel.app)
